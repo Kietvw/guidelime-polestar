@@ -60,20 +60,23 @@ local CLASSES = {
   WARRIOR = "WARRIOR", PALADIN = "PALADIN", HUNTER = "HUNTER", ROGUE = "ROGUE", PRIEST = "PRIEST",
   SHAMAN = "SHAMAN", MAGE = "MAGE", WARLOCK = "WARLOCK", DRUID = "DRUID", DEATHKNIGHT = "DEATHKNIGHT",
 }
-local CLASS_LIST = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
 local RACES = {
   HUMAN = "Human", DWARF = "Dwarf", NIGHTELF = "NightElf", GNOME = "Gnome", DRAENEI = "Draenei",
   ORC = "Orc", UNDEAD = "Scourge", SCOURGE = "Scourge", TAUREN = "Tauren", TROLL = "Troll", BLOODELF = "BloodElf",
+  SKYBORNE = "Skyborne",
 }
+-- Skyborne plays on both sides: no entry, so a guide for it takes no side from its races.
 local RACE_FACTION = {
   Human = "Alliance", Dwarf = "Alliance", NightElf = "Alliance", Gnome = "Alliance", Draenei = "Alliance",
   Orc = "Horde", Scourge = "Horde", Tauren = "Horde", Troll = "Horde", BloodElf = "Horde",
 }
-local FACTION_RACES = {
-  Alliance = { "Human", "Dwarf", "NightElf", "Gnome", "Draenei" },
-  Horde = { "Orc", "Scourge", "Tauren", "Troll", "BloodElf" },
-}
 local FACTIONS = { ALLIANCE = "Alliance", HORDE = "Horde" }
+
+-- Guidelime's game flavors (Data.lua D.getFlavor). Polestar runs on WoW Forever only.
+local FLAVORS = {
+  CLASSIC = "CLASSIC", CLASSICERA = "CLASSIC", VANILLA = "CLASSIC", TBC = "TBC", WOTLK = "WOTLK", WRATH = "WOTLK",
+  CATA = "CATA", CATACLYSM = "CATA", MOP = "MOP", MISTS = "MOP", FOREVER = "FOREVER",
+}
 
 local SKILLS = {
   FIRSTAID = "First Aid", COOKING = "Cooking", FISHING = "Fishing", ALCHEMY = "Alchemy",
@@ -82,10 +85,12 @@ local SKILLS = {
   TAILORING = "Tailoring", RIDING = "Riding", LOCKPICKING = "Lockpicking",
 }
 
--- "Human,!Warrior,Alliance" -> { classes, races, factions, notClasses, notRaces }
+-- "Human,!Warrior,Alliance,Forever" -> { classes, races, factions, notClasses, notRaces, notForever }
+-- notForever: the tag names game flavors that leave WoW Forever out.
 local function appliesTo(tag)
   local out = { classes = {}, races = {}, factions = {}, notClasses = {}, notRaces = {} }
-  for token in tag:upper():gsub("%s", ""):gmatch("[^,]+") do
+  local flavors, forever = 0, false
+  for token in tag:upper():gsub("[%s%-_]", ""):gmatch("[^,]+") do
     local neg = token:sub(1, 1) == "!"
     if neg then token = token:sub(2) end
     if CLASSES[token] then
@@ -94,9 +99,19 @@ local function appliesTo(tag)
       table.insert(neg and out.notRaces or out.races, RACES[token])
     elseif FACTIONS[token] and not neg then
       table.insert(out.factions, FACTIONS[token])
+    elseif FLAVORS[token] then
+      if neg then
+        if FLAVORS[token] == "FOREVER" then out.notForever = true end
+      else
+        flavors = flavors + 1
+        if FLAVORS[token] == "FOREVER" then forever = true end
+      end
+    elseif token == "SOD" and not neg then
+      out.notForever = true -- Season of Discovery is a Classic Era realm
     end
-    -- Reputation, skill, spell, item, flavor (Classic, SoD, Hardcore ...) conditions: not carried over.
+    -- Reputation, skill, spell, item, Hardcore conditions: not carried over.
   end
+  if flavors > 0 and not forever then out.notForever = true end
   return out
 end
 
@@ -262,10 +277,44 @@ end
 local LOCATABLE = { accept = true, turnin = true, complete = true, kill = true, collect = true,
   interact = true, use = true, task = true, note = true, vendor = true, train = true }
 
+-- Goals Polestar checks off wherever the player is, so they work in an `along` step
+-- (GUIDE_FORMAT.md "Along the way"); "quest": only as a quest's objective.
+local ALONG = { accept = true, turnin = true, complete = true, collect = true, level = true, skill = true,
+  kill = "quest", interact = "quest", use = "quest", talk = "quest" }
+
+-- XP from level L to L + 1: Polestar's table (Levels.LEVEL_XP).
+local function levelXP(level)
+  local t = Polestar and Polestar.Levels and Polestar.Levels.LEVEL_XP
+  local v = type(t) == "table" and t[level]
+  return type(v) == "number" and v > 0 and v or nil
+end
+
+-- [XP tag] -> level, frac. "9+1000": 1000 XP into level 9; "21-5000": 5000 XP short
+-- of level 21 (level 20 and some); "45.85": 85% into level 45.
+local function xpGoal(level, sign, amount)
+  local frac
+  if sign == "." and amount ~= "" then
+    frac = tonumber("0." .. amount)
+  elseif sign == "+" and amount ~= "" then
+    local need = levelXP(level)
+    frac = need and tonumber(amount) / need
+  elseif sign == "-" and amount ~= "" and level > 1 then
+    local need = levelXP(level - 1)
+    if need then
+      level = level - 1
+      frac = 1 - tonumber(amount) / need
+    end
+  end
+  if frac and frac <= 0 then frac = nil end
+  if frac and frac >= 1 then frac = 0.99 end
+  return level, frac
+end
+
 -- One step's goals from its elements. st: the guide's running state (current zone).
+-- -> step | nil, and "C" or "OC" when the line completes along with the next one.
 local function buildStep(elements, st, warn)
   local goals, parts, hasText = {}, {}, false
-  local only, optionalStep, loc
+  local only, optionalStep, loc, withNext, anyOne, excluded
   local last
 
   local function add(goal)
@@ -297,7 +346,8 @@ local function buildStep(elements, st, warn)
     end
     x, y = tonumber(x), tonumber(y)
     if x < 0 or x > 100 or y < 0 or y > 100 then return nil end
-    return { map = st.zone, x = x, y = y, f = "e" }, radius
+    -- No f: Guidelime on WoW Forever reads coordinates in the client's own (live) map frame.
+    return { map = st.zone, x = x, y = y }, radius
   end
 
   for _, el in ipairs(elements) do
@@ -342,10 +392,11 @@ local function buildStep(elements, st, warn)
             -- Anything else: read the goal by its quest log line.
             goal = goal or add({ t = "kill", target = name, logLine = true })
             goal.quest, goal.oi = id, oi
-            if code == "QW" then goal.optional = true end
+            -- [QW]: Guidelime's old optional step, as [QC][O].
+            if code == "QW" then optionalStep = true end
           else
-            local goal = add({ t = "complete", quest = id, title = name })
-            if code == "QW" then goal.optional = true end
+            add({ t = "complete", quest = id, title = name })
+            if code == "QW" then optionalStep = true end
           end
           -- No zone named yet: the quest's place gives one, as Guidelime takes the quest's zone.
           if not st.zone and last and last.map then st.zone = last.map end
@@ -363,11 +414,8 @@ local function buildStep(elements, st, warn)
         local level, sign, amount, text = tag:match("^(%d+)%s*([%+%-%.]?)(%d*)%s*(.-)%s*$")
         level = num(level)
         if level then
-          local goal = add({ t = "level", level = level })
-          if sign == "." and amount ~= "" then
-            local frac = tonumber("0." .. amount)
-            if frac and frac > 0 and frac < 1 then goal.frac = frac end
-          end
+          local lv, frac = xpGoal(level, sign, amount)
+          local goal = add({ t = "level", level = lv, frac = frac })
           if text ~= "" then goal.text = clean(text) end
           parts[#parts + 1] = text ~= "" and text or ("level " .. tag)
         else
@@ -454,6 +502,7 @@ local function buildStep(elements, st, warn)
         parts[#parts + 1] = t
       elseif code == "A" then
         local a = appliesTo(tag)
+        if a.notForever then excluded = true end
         only = only or {}
         local function put(key, list, prefix)
           for _, v in ipairs(list) do
@@ -468,14 +517,17 @@ local function buildStep(elements, st, warn)
         if tag ~= "" then parts[#parts + 1] = tag end
         if last then last.optional = true else optionalStep = true end
       elseif code == "OC" then
-        optionalStep = true
+        withNext = "OC"
         if tag ~= "" then parts[#parts + 1] = tag end
       elseif code == "C" then
+        withNext = withNext or "C"
         if tag ~= "" then parts[#parts + 1] = tag end
+      elseif code == "OR" then
+        anyOne = true
       end
-      -- OR: Guidelime's "any one goal completes the step"; Polestar has no such step.
     end
   end
+  if excluded then return nil end
 
   if loc then
     for _, goal in ipairs(goals) do
@@ -488,15 +540,46 @@ local function buildStep(elements, st, warn)
 
   local note = hasText and clean(table.concat(parts, "")) or nil
   if note == "" then note = nil end
-  if #goals == 0 then
+  if #goals == 0 and withNext then
+    -- A heading or remark for the next step ("[OC]South at Sentinel Hill"): Build carries it over.
+    if not note then return nil end
+  elseif #goals == 0 then
     if not note then return nil end
     -- A line of text only: Guidelime ticks it by hand, and so does Polestar.
     local goal = add({ t = "task", text = note })
     if loc then goal.map, goal.x, goal.y, goal.f = loc.map, loc.x, loc.y, loc.f end
     note = nil
   end
-  if optionalStep then
-    for _, goal in ipairs(goals) do goal.optional = true end
+  local along
+  if optionalStep and not withNext then
+    -- Guidelime's optional step stays up beside the steps after it until it is done.
+    -- Polestar's `along` step is that, for goals it can check wherever the player is;
+    -- a step of other goals goes into the next step instead, as optional goals there.
+    local kept, place = {}, nil
+    for _, goal in ipairs(goals) do
+      if ALONG[goal.t] == true or (ALONG[goal.t] == "quest" and goal.quest) then
+        kept[#kept + 1] = goal
+      elseif goal.t == "note" then
+        kept[#kept + 1] = goal
+      elseif goal.t == "goto" then
+        place = place or goal
+      end
+    end
+    local work = false
+    for _, goal in ipairs(kept) do
+      if goal.t ~= "note" then work = true end
+    end
+    if work then
+      along = true
+      goals = kept
+      for _, goal in ipairs(goals) do
+        if place and LOCATABLE[goal.t] and not goal.map then
+          goal.map, goal.x, goal.y = place.map, place.x, place.y
+        end
+      end
+    else
+      withNext = "OC"
+    end
   end
   if only then
     for key, list in pairs(only) do
@@ -504,7 +587,63 @@ local function buildStep(elements, st, warn)
     end
     if next(only) == nil then only = nil end
   end
-  return { note = note, only = only, goals = goals }
+  if anyOne then
+    -- [OR]: any one goal completes the step; Polestar's `either` set (pack format 11).
+    local set = {}
+    for _, goal in ipairs(goals) do
+      if goal.t ~= "note" and not goal.optional then set[#set + 1] = goal end
+    end
+    if #set > 1 then
+      for _, goal in ipairs(set) do goal.either = true end
+    end
+  end
+  if not along and not withNext then
+    -- Nothing that holds the step ("Equip [UI 1234]"): Polestar would pass it at once,
+    -- Guidelime has it ticked by hand.
+    local holds = false
+    for _, goal in ipairs(goals) do
+      if goal.t ~= "note" and not goal.optional then holds = true end
+    end
+    if not holds then
+      goals[#goals + 1] = { t = "task", text = note or "Done" }
+      note = nil
+    end
+  end
+  -- An along step shows only its title and goals (not its note) in "Along the way",
+  -- under that heading: Sage's "Ongoing" in front would say it twice.
+  if along and note then note = note:gsub("^[Oo]ngoing:?%s*", "") end
+  if note == "" then note = nil end
+  return { note = note, only = only, goals = goals, along = along, title = along and note or nil }, withNext
+end
+
+-- Guidelime's [OC]/[C] line completes together with the next step. Polestar has no
+-- such step (and skips a step of optional goals at once), so the line goes into the
+-- next step: a bare heading as its title, anything else as goals ahead of its own,
+-- each kept to the line's classes/races. [OC]'s goals are optional there.
+local function carry(pending, step, kind)
+  if #step.goals == 0 and not step.only then
+    pending.titles[#pending.titles + 1] = step.note
+    return
+  end
+  if step.note then
+    pending.goals[#pending.goals + 1] = { t = "note", text = step.note, only = step.only }
+  end
+  for _, goal in ipairs(step.goals) do
+    -- The line's own text already names its target; its "Target:" notes would repeat it.
+    if not (goal.t == "note" and step.note) then
+      goal.only = goal.only or step.only
+      if kind == "OC" and goal.t ~= "note" then goal.optional = true end
+      pending.goals[#pending.goals + 1] = goal
+    end
+  end
+end
+
+local function land(pending, step)
+  if #pending.titles > 0 and not step.title then
+    step.title = table.concat(pending.titles, " - ")
+  end
+  for i = #pending.goals, 1, -1 do table.insert(step.goals, 1, pending.goals[i]) end
+  pending.titles, pending.goals = {}, {}
 end
 
 -- parsed: C.Parse's result; group: the guide's group (Guidelime's guide list heading).
@@ -530,31 +669,21 @@ function C.Build(parsed, group)
 
   local a = parsed.applies
   if a then
+    if a.notForever then return nil, "the guide is for another game than WoW Forever", true end
     if #a.factions > 0 then def.faction = a.factions[1] end
-    if #a.classes > 0 then
-      def.classes = a.classes
-    elseif #a.notClasses > 0 then
-      local skip = {}
-      for _, c in ipairs(a.notClasses) do skip[c] = true end
-      def.classes = {}
-      for _, c in ipairs(CLASS_LIST) do
-        if not skip[c] then def.classes[#def.classes + 1] = c end
-      end
+    -- Polestar reads "!X" as "not X" in a guide's lists as in a step's.
+    local function list(yes, no)
+      local out = {}
+      for _, v in ipairs(yes) do out[#out + 1] = v end
+      for _, v in ipairs(no) do out[#out + 1] = "!" .. v end
+      return #out > 0 and out or nil
     end
-    if #a.races > 0 then
-      def.races = a.races
-    elseif #a.notRaces > 0 then
-      local skip = {}
-      for _, r in ipairs(a.notRaces) do skip[r] = true end
-      def.races = {}
-      for _, r in ipairs(def.faction and FACTION_RACES[def.faction] or { "Human", "Dwarf", "NightElf", "Gnome", "Orc", "Scourge", "Tauren", "Troll" }) do
-        if not skip[r] then def.races[#def.races + 1] = r end
-      end
-    end
+    def.classes = list(a.classes, a.notClasses)
+    def.races = list(a.races, a.notRaces)
     -- A guide for races of one side is that side's.
-    if not def.faction and def.races and #def.races > 0 then
-      local side = RACE_FACTION[def.races[1]]
-      for _, r in ipairs(def.races) do
+    if not def.faction and #a.races > 0 then
+      local side = RACE_FACTION[a.races[1]]
+      for _, r in ipairs(a.races) do
         if RACE_FACTION[r] ~= side then side = nil end
       end
       def.faction = side
@@ -575,20 +704,37 @@ function C.Build(parsed, group)
   end
 
   local st = { titles = {} }
+  local pending = { titles = {}, goals = {} }
   for i, elements in ipairs(parsed.lines) do
-    local step = buildStep(elements, st, function(msg) warn(("line %d: %s"):format(i, msg)) end)
-    if step then def.steps[#def.steps + 1] = step end
+    local step, withNext = buildStep(elements, st, function(msg) warn(("line %d: %s"):format(i, msg)) end)
+    if step and withNext then
+      carry(pending, step, withNext)
+    elseif step and step.along then
+      -- The route passes over it: carried lines wait for the next step it stops at.
+      def.steps[#def.steps + 1] = step
+    elseif step then
+      land(pending, step)
+      def.steps[#def.steps + 1] = step
+    end
+  end
+  -- [OC] lines at the very end: a step of their own, ticked by hand.
+  if #pending.titles > 0 or #pending.goals > 0 then
+    local text = table.concat(pending.titles, "\n")
+    local step = { goals = { { t = "task", text = text ~= "" and text or "Done" } } }
+    land(pending, step)
+    step.title = nil
+    def.steps[#def.steps + 1] = step
   end
   if #def.steps == 0 then return nil, "the guide has no steps" end
   return def, warnings
 end
 
--- text, group -> def, warnings | nil, err
+-- text, group -> def, warnings | nil, err, skipped (true: a guide for another game, left out)
 function C.Convert(text, group)
   if type(text) ~= "string" then return nil, "the guide is not text" end
   local ok, parsed = pcall(C.Parse, text)
   if not ok then return nil, "could not read the guide: " .. tostring(parsed) end
-  local ok2, def, warnings = pcall(C.Build, parsed, group)
+  local ok2, def, warnings, skipped = pcall(C.Build, parsed, group)
   if not ok2 then return nil, "could not convert the guide: " .. tostring(def) end
-  return def, warnings
+  return def, warnings, skipped
 end

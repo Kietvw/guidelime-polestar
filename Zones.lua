@@ -24,6 +24,9 @@ local MAPS = {
   ["Orgrimmar"] = 1454, ["Ironforge"] = 1455, ["Thunder Bluff"] = 1456,
   ["Darnassus"] = 1457, ["Undercity"] = 1458, ["Alterac Valley"] = 1459,
   ["Warsong Gulch"] = 1460, ["Arathi Basin"] = 1461,
+  -- WoW Forever's own zones (Guidelime's MapDB.lua, Polestar's ZoneLevels.lua)
+  ["Mount Hyjal"] = 2482, ["Zephras Isle"] = 2521, ["Darkspear Islands"] = 2524,
+  ["Riverglades"] = 2548, ["Shen'dralas"] = 2652,
 }
 
 -- Other spellings seen in guides.

@@ -36,17 +36,23 @@ Each line of a Guidelime guide becomes one Polestar step. The line's text become
 | `[QW]` | An optional complete goal |
 | `[G x,y Zone]` | A goto goal |
 | `[L x,y Zone]` | The location of the line's quest goals |
-| `[XP 10]`, `[XP 10.5]` | Reach level 10, or halfway through level 10 |
+| `[XP 10]`, `[XP 10.5]`, `[XP 9+1000]`, `[XP 21-5000]` | Reach level 10, halfway through level 10, 1000 XP into level 9, or 5000 XP short of level 21 |
 | `[H Place]`, `[S Place]`, `[F Place]`, `[P Place]` | Hearth, set hearth, fly and flight path goals. `[H]` without a place is a Hearthstone cast |
 | `[T]`, `[V]`, `[R]` | Train at your class trainer, visit a vendor, repair |
 | `[CI id,n]`, `[UI id]`, `[SP id]`, `[LE SP id]`, `[SK Skill n]` | Collect, use item (optional), cast, learn and skill goals |
 | `[A Class,Race,Faction]` with `!` for "not" | Who the step is for |
-| `[O]`, `[OC]` | Optional goal or step |
+| `[A Classic]`, `[A Forever]`, `[A SoD]` ... | Steps and guides for other games than WoW Forever are left out |
+| `[O]` after a goal | That goal is optional |
+| `[O]` on a line, `[QW]` | An "along the way" step: Polestar moves on and lists its goals under the next steps until they are done. A line with nothing Polestar can check on the way (a vendor, a goto) goes into the next step as optional goals |
+| `[OC]`, `[C]` | The line goes into the next step: a bare heading becomes its title, anything else goals ahead of its own (optional for `[OC]`) |
+| `[OR]` | Any one of the step's goals completes it |
 | A line with only text | A task you tick off by hand, as in Guidelime |
 
 When Polestar's quest database is loaded, accept and turn-in goals also get their NPC and place, and objectives get their mob, item or object, so the arrow can lead there. Without it the arrow follows the guide's own `[G]` and `[L]` coordinates.
 
-Not converted: reputation, item, spell and skill conditions in `[A]` and `[GA]`, `[OR]`, Guidelime's automatic coordinates and Lua event code in comments. Coordinates are read as Classic Era map coordinates, as Guidelime writes them.
+Not converted: reputation, item, spell and skill conditions in `[A]` and `[GA]`, Guidelime's automatic coordinates and Lua event code in comments. Coordinates are read in WoW Forever's own map frame, as Guidelime reads them on Forever.
+
+The addon is for WoW Forever only, the one game Polestar runs on.
 
 ## Credits
 

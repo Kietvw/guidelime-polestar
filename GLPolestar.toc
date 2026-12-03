@@ -1,4 +1,4 @@
-## Interface: 11509, 16001, 20506
+## Interface: 16001
 ## Title: Guidelime for Polestar
 ## Notes: Plays Guidelime guides in Polestar: every installed Guidelime guide addon, Guidelime's own custom guides and guides you paste in. /glp
 ## Version: 1.0.0

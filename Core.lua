@@ -26,7 +26,8 @@ ns.ready = API and API.version == 1 and type(Polestar.RegisterPack) == "function
 ---------------------------------------------------------------------------------------------
 if ns.ready then
   local ok, err = Polestar.RegisterPack({
-    addon = ADDON, id = C.PACK, format = 5,
+    -- Format 11: a goal's `either` ([OR] steps). Polestar 0.4.1 and later.
+    addon = ADDON, id = C.PACK, format = 11,
     title = "Guidelime guides", author = "Guidelime guide authors", version = ns.VERSION,
     license = "Each guide's own",
     source = "Guidelime guides converted in game by Guidelime for Polestar",
@@ -49,9 +50,12 @@ ns.counts = { addon = 0, pasted = 0 }
 -- record = { id, title, group, source, steps, warnings, err }
 function ns.Add(text, group, source)
   group = (type(group) == "string" and group ~= "") and group or "Imported"
-  local def, warnings = C.Convert(text, group)
+  local def, warnings, skipped = C.Convert(text, group)
   local rec = { group = group, source = source }
-  if not def then
+  if not def and skipped then
+    -- A guide the author wrote for Classic Era, TBC ...: not listed, not counted as failed.
+    return { err = warnings, skipped = true, group = group, source = source }
+  elseif not def then
     rec.err = warnings
     rec.title = (type(text) == "string" and text:match("%[N%s*[%d%.%-%s]*([^%]]+)%]")) or "?"
     rec.id = "?" .. tostring(#ns.order + 1)
