@@ -252,6 +252,45 @@ local function locate(goal, spawn)
   end
 end
 
+-- Where an item comes from: a dropper (best chance first) or an object, preferring
+-- one with a spawn on `map`. -> spawn | nil
+local function itemSource(itemID, map)
+  local item = db("GetItem", itemID)
+  if not item then return nil end
+  local first
+  local function try(list, get)
+    for _, src in ipairs(list or {}) do
+      local e = db(get, src.id)
+      local s = place(e, map)
+      if s and s.map == map then return s end
+      first = first or s
+    end
+  end
+  return try(item.droppers, "GetNpc") or try(item.objects, "GetObject") or first
+end
+
+-- A quest objective from the database as a goal with its target and place, or nil
+-- when the database cannot say what it is.
+local function objectiveGoal(o, name, map)
+  if not o then return nil end
+  local goal
+  if o.kind == "kill" and o.id then
+    local e = db("GetNpc", o.id)
+    goal = { t = "kill", target = (e and e.name) or name, npc = e and e.name and o.id or nil, count = o.count }
+    locate(goal, place(e, map))
+  elseif o.kind == "item" and o.id then
+    goal = { t = "collect", item = o.id, itemName = itemName(o.id), count = o.count }
+    locate(goal, itemSource(o.id, map))
+  elseif o.kind == "object" and o.id then
+    local e = db("GetObject", o.id)
+    if e and e.name then
+      goal = { t = "interact", object = o.id, objName = e.name }
+      locate(goal, place(e, map))
+    end
+  end
+  return goal
+end
+
 -- An accept's giver or a turnin's recipient: npc/npcName or object/objName, placed.
 local function questEnd(goal, refs, map)
   if not refs then return end
@@ -315,11 +354,11 @@ end
 local function buildStep(elements, st, warn)
   local goals, parts, hasText = {}, {}, false
   local only, optionalStep, loc, withNext, anyOne, excluded
-  local last
+  local last, lastGroup
 
   local function add(goal)
     goals[#goals + 1] = goal
-    last = goal
+    last, lastGroup = goal, nil
     return goal
   end
 
@@ -375,27 +414,44 @@ local function buildStep(elements, st, warn)
             -- Guidelime's "skip this quest": nothing to do in Polestar.
           elseif oi then
             local o = q and q.objectives and q.objectives[oi]
-            local goal
-            if o and o.kind == "kill" and o.id then
-              local e = db("GetNpc", o.id)
-              goal = add({ t = "kill", target = (e and e.name) or name, npc = e and e.name and o.id or nil, count = o.count })
-              locate(goal, place(e, st.zone))
-            elseif o and o.kind == "item" and o.id then
-              goal = add({ t = "collect", item = o.id, itemName = itemName(o.id), count = o.count })
-            elseif o and o.kind == "object" and o.id then
-              local e = db("GetObject", o.id)
-              if e and e.name then
-                goal = add({ t = "interact", object = o.id, objName = e.name })
-                locate(goal, place(e, st.zone))
-              end
+            local goal = objectiveGoal(o, name, st.zone)
+            if goal then
+              add(goal)
+            else
+              -- Anything else: read the goal by its quest log line.
+              goal = add({ t = "kill", target = name, logLine = true })
+              if o and o.map then locate(goal, o) end
             end
-            -- Anything else: read the goal by its quest log line.
-            goal = goal or add({ t = "kill", target = name, logLine = true })
             goal.quest, goal.oi = id, oi
             -- [QW]: Guidelime's old optional step, as [QC][O].
             if code == "QW" then optionalStep = true end
           else
-            add({ t = "complete", quest = id, title = name })
+            -- The whole quest: one goal per objective when the database knows them
+            -- all, so the arrow leads to each; else a complete goal at the first place.
+            local objectives = q and q.objectives or {}
+            local each = {}
+            for i, o in ipairs(objectives) do
+              local goal = objectiveGoal(o, name, st.zone)
+              if not goal then
+                each = nil
+                break
+              end
+              goal.quest, goal.oi = id, i
+              each[#each + 1] = goal
+            end
+            if each and #each > 0 then
+              for _, goal in ipairs(each) do add(goal) end
+              lastGroup = each
+            else
+              local goal = add({ t = "complete", quest = id, title = name })
+              for _, o in ipairs(objectives) do
+                local g = objectiveGoal(o, name, st.zone) or o
+                if g.map then
+                  locate(goal, g)
+                  break
+                end
+              end
+            end
             if code == "QW" then optionalStep = true end
           end
           -- No zone named yet: the quest's place gives one, as Guidelime takes the quest's zone.
@@ -515,7 +571,13 @@ local function buildStep(elements, st, warn)
         put("factions", a.factions, "")
       elseif code == "O" then
         if tag ~= "" then parts[#parts + 1] = tag end
-        if last then last.optional = true else optionalStep = true end
+        if lastGroup then
+          for _, goal in ipairs(lastGroup) do goal.optional = true end
+        elseif last then
+          last.optional = true
+        else
+          optionalStep = true
+        end
       elseif code == "OC" then
         withNext = "OC"
         if tag ~= "" then parts[#parts + 1] = tag end

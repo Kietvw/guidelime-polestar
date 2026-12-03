@@ -32,7 +32,7 @@ Each line of a Guidelime guide becomes one Polestar step. The line's text become
 |---|---|
 | `[N 1-6 Title]`, `[D ...]`, `[GA ...]` | The guide's title, levels, description, faction, races and classes |
 | `[NX 6-12 Title]` | The next guide. If there are several, Polestar offers the ones that fit the character |
-| `[QA]`, `[QT]`, `[QC]` | Accept, turn in and complete goals. If `[QC id,n]` names an objective, the goal tracks only that objective |
+| `[QA]`, `[QT]`, `[QC]` | Accept, turn in and complete goals. If `[QC id,n]` names an objective, the goal tracks only that objective. `[QC id]` without one becomes a goal for each of the quest's objectives |
 | `[QW]` | An optional complete goal |
 | `[G x,y Zone]` | A goto goal |
 | `[L x,y Zone]` | The location of the line's quest goals |
@@ -48,7 +48,7 @@ Each line of a Guidelime guide becomes one Polestar step. The line's text become
 | `[OR]` | Any one of the step's goals completes it |
 | A line with only text | A task you tick off by hand, as in Guidelime |
 
-When Polestar's quest database is loaded, accept and turn-in goals also get their NPC and place, and objectives get their mob, item or object, so the arrow can lead there. Without it the arrow follows the guide's own `[G]` and `[L]` coordinates.
+When Polestar's quest database is loaded, accept and turn-in goals also get their NPC and place, and objectives get their mob, item or object, so the arrow can lead there. An item to collect is placed at the mob that drops it, or the object it comes from. Without it the arrow follows the guide's own `[G]` and `[L]` coordinates.
 
 Not converted: reputation, item, spell and skill conditions in `[A]` and `[GA]`, Guidelime's automatic coordinates and Lua event code in comments. Coordinates are read in WoW Forever's own map frame, as Guidelime reads them on Forever.
 
