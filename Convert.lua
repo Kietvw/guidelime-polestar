@@ -349,6 +349,79 @@ local function xpGoal(level, sign, amount)
   return level, frac
 end
 
+-- A goto this close to a goal of its line leads where that goal does already
+-- (Polestar's own guide lint: "a goto right before a goal that already leads to the same place").
+local NEAR_YARDS = 200
+-- Without Polestar's map frames: map percent, about 200 yards on a mid-sized zone.
+local NEAR_PERCENT = 4
+
+local function near(a, b)
+  local C = Polestar and Polestar.Compat
+  if C and C.MapToWorld then
+    local ok1, c1, ay, ax = pcall(C.MapToWorld, a.map, a.x, a.y, a.f)
+    local ok2, c2, by, bx = pcall(C.MapToWorld, b.map, b.x, b.y, b.f)
+    if ok1 and ok2 and c1 and c2 then
+      if c1 ~= c2 then return false end
+      local dx, dy = ax - bx, ay - by
+      return dx * dx + dy * dy <= NEAR_YARDS * NEAR_YARDS
+    end
+  end
+  if a.map ~= b.map then return false end
+  local dx, dy = a.x - b.x, a.y - b.y
+  return dx * dx + dy * dy <= NEAR_PERCENT * NEAR_PERCENT
+end
+
+local function gotos(goals)
+  local out = {}
+  for _, goal in ipairs(goals) do
+    if goal.t == "goto" then out[#out + 1] = goal end
+  end
+  return out
+end
+
+-- goals without the gotos `which` picks (default: all) that lie near a goal of the list
+-- that holds the step: the arrow leads there with that goal.
+local function withoutNearGotos(goals, which)
+  local kept = {}
+  for _, goal in ipairs(goals) do
+    local drop = false
+    if goal.t == "goto" and (not which or which(goal)) then
+      for _, other in ipairs(goals) do
+        if other.t ~= "goto" and other.t ~= "note" and not other.optional and other.map and near(goal, other) then
+          drop = true
+          break
+        end
+      end
+    end
+    if not drop then kept[#kept + 1] = goal end
+  end
+  return kept
+end
+
+-- [G] on a line with work on it ("Loot Beached Sea Creature [QA4723] [G 42,31.5 Darkshore]"):
+-- Guidelime leads the arrow there and finishes the step with the work, the goto counting
+-- only on a line of nothing else (CurrentGuide.lua, "go to does not matter when all other
+-- objectives are completed"). So the line's last goto places its goals as [L] does (when
+-- the line has no [L]), and a goto near a goal of the line is no goal of its own: the arrow
+-- leads there with the goal. A goto far from every goal stays, as a waypoint on the way.
+local function gotosAsPlaces(goals, loc)
+  local work = false
+  for _, goal in ipairs(goals) do
+    if goal.t ~= "goto" and goal.t ~= "note" and not goal.optional then work = true end
+  end
+  if not work then return goals end
+  local list = gotos(goals)
+  local spot = list[#list]
+  if not loc then
+    for _, goal in ipairs(goals) do
+      if LOCATABLE[goal.t] and (not goal.map or goal.oi) then
+        goal.map, goal.x, goal.y, goal.f = spot.map, spot.x, spot.y, spot.f
+      end
+    end
+  end
+  return withoutNearGotos(goals)
+end
+
 -- One step's goals from its elements. st: the guide's running state (current zone).
 -- -> step | nil, and "C" or "OC" when the line completes along with the next one.
 local function buildStep(elements, st, warn)
@@ -600,6 +673,10 @@ local function buildStep(elements, st, warn)
     end
   end
 
+  if #gotos(goals) > 0 and not (optionalStep and not withNext) then
+    goals = gotosAsPlaces(goals, loc)
+  end
+
   local note = hasText and clean(table.concat(parts, "")) or nil
   if note == "" then note = nil end
   if #goals == 0 and withNext then
@@ -704,7 +781,14 @@ local function land(pending, step)
   if #pending.titles > 0 and not step.title then
     step.title = table.concat(pending.titles, " - ")
   end
-  for i = #pending.goals, 1, -1 do table.insert(step.goals, 1, pending.goals[i]) end
+  local carried = {}
+  for i = #pending.goals, 1, -1 do
+    carried[pending.goals[i]] = true
+    table.insert(step.goals, 1, pending.goals[i])
+  end
+  -- "[OC]Northeast at the ship wreckage [G 39.5,27.5]" over the line that loots there:
+  -- the heading's goto leads where the step's goal does.
+  step.goals = withoutNearGotos(step.goals, function(goal) return carried[goal] and goal.optional end)
   pending.titles, pending.goals = {}, {}
 end
 

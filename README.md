@@ -34,7 +34,7 @@ Each line of a Guidelime guide becomes one Polestar step. The line's text become
 | `[NX 6-12 Title]` | The next guide. If there are several, Polestar offers the ones that fit the character |
 | `[QA]`, `[QT]`, `[QC]` | Accept, turn in and complete goals. If `[QC id,n]` names an objective, the goal tracks only that objective. `[QC id]` without one becomes a goal for each of the quest's objectives |
 | `[QW]` | An optional complete goal |
-| `[G x,y Zone]` | A goto goal |
+| `[G x,y Zone]` | The place of the line's goals, as in Guidelime, where the step is done when its quests are. A goto goal only on a line with nothing else to do, or far from the line's goals (a waypoint, such as a tunnel's mouth) |
 | `[L x,y Zone]` | The location of the line's quest goals |
 | `[XP 10]`, `[XP 10.5]`, `[XP 9+1000]`, `[XP 21-5000]` | Reach level 10, halfway through level 10, 1000 XP into level 9, or 5000 XP short of level 21 |
 | `[H Place]`, `[S Place]`, `[F Place]`, `[P Place]` | Hearth, set hearth, fly and flight path goals. `[H]` without a place is a Hearthstone cast |
