@@ -236,6 +236,22 @@ local function spellName(id)
   return n
 end
 
+-- A flight path by its town ("Astranaar"): the taxi node serving this character, from
+-- Polestar's travel data (Nav/TravelData.lua); it has the flight master's spot. -> node | nil
+local function taxiNode(name)
+  local Nav = Polestar and Polestar.Nav
+  if not (Nav and Nav.FindTaxiNode and Nav.GetTaxiNode) then return nil end
+  local ok, id = pcall(Nav.FindTaxiNode, name)
+  if ok and id then return Nav.GetTaxiNode(id) end
+  -- Faction not known yet (guides convert as addons load): any node of that name.
+  local data = Nav.GetTravelData and Nav.GetTravelData()
+  local want = name:lower()
+  for _, node in ipairs(data and data.taxi or {}) do
+    local n = type(node.name) == "string" and node.name:lower() or ""
+    if n == want or n:match("^([^,]+)") == want then return node end
+  end
+end
+
 -- The spawn of an NPC or object to lead to: one on `map` if any, else the first.
 local function place(entity, map)
   local spawns = entity and entity.spawns
@@ -314,7 +330,12 @@ end
 -- Build
 ---------------------------------------------------------------------------------------------
 local LOCATABLE = { accept = true, turnin = true, complete = true, kill = true, collect = true,
-  interact = true, use = true, task = true, note = true, vendor = true, train = true }
+  interact = true, use = true, task = true, note = true, vendor = true, train = true,
+  getfp = true, sethome = true }
+
+-- Goals done at an NPC: a line's [TAR] names that NPC ("At flightmaster [TAR4267]
+-- Get the [P Astranaar] flightpoint"), so the arrow leads to it.
+local AT_NPC = { getfp = true, sethome = true, vendor = true, train = true }
 
 -- Goals Polestar checks off wherever the player is, so they work in an `along` step
 -- (GUIDE_FORMAT.md "Along the way"); "quest": only as a quest's objective.
@@ -427,7 +448,7 @@ end
 local function buildStep(elements, st, warn)
   local goals, parts, hasText = {}, {}, false
   local only, optionalStep, loc, withNext, anyOne, excluded
-  local last, lastGroup
+  local last, lastGroup, target
 
   local function add(goal)
     goals[#goals + 1] = goal
@@ -591,6 +612,7 @@ local function buildStep(elements, st, warn)
         local id, title = tag:match("^(%d+)%s*(.-)%s*$")
         local e = num(id) and db("GetNpc", num(id))
         local n = given(title) or (e and e.name)
+        if e and not target then target = { id = num(id), name = n, entity = e } end
         if n then
           add({ t = "note", text = "Target: " .. n })
           parts[#parts + 1] = n
@@ -663,6 +685,21 @@ local function buildStep(elements, st, warn)
     end
   end
   if excluded then return nil end
+
+  if target then
+    for _, goal in ipairs(goals) do
+      if AT_NPC[goal.t] and not goal.npc then
+        goal.npc, goal.npcName = target.id, target.name
+        if not goal.map then locate(goal, place(target.entity, st.zone)) end
+      end
+    end
+  end
+  for _, goal in ipairs(goals) do
+    -- The quest database leaves most flight masters out; the flight path's node has the spot.
+    if goal.t == "getfp" and not goal.map and goal.location then
+      locate(goal, taxiNode(goal.location))
+    end
+  end
 
   if loc then
     for _, goal in ipairs(goals) do
